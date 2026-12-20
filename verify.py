@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Agent Checkpoint Verification - Catches stub/mock code"""
-import re, sys, subprocess, argparse
+import re, sys, subprocess, argparse, hashlib, json
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 STUB_PATTERNS = [
     r'\bTODO\b', r'\bFIXME\b', r'\bXXX\b', r'NotImplementedError',
@@ -19,7 +19,7 @@ def parse_tasks():
         status, tid, desc, fref = m.groups()
         block = content[m.end():re.search(r'^-\s*\[', content[m.end():], re.M).start()+m.end() if re.search(r'^-\s*\[', content[m.end():], re.M) else len(content)]
         meta = dict(re.findall(r'^\s+-\s*(verify|tests|depends):\s*(.+)$', block, re.M))
-        tasks[tid] = {'status': status, 'desc': desc, 'file': fref, 'verify': meta.get('verify', 'auto'), 'tests': meta.get('tests')}
+        tasks[tid] = {'status': status, 'desc': desc, 'file': fref, 'verify': meta.get('verify', 'auto'), 'tests': meta.get('tests'), 'depends': meta.get('depends')}
     return tasks
 
 def parse_log():
@@ -31,7 +31,9 @@ def parse_log():
         block = content[m.end():re.search(r'^---', content[m.end():], re.M).start()+m.end() if re.search(r'^---', content[m.end():], re.M) else len(content)]
         status = re.search(r'\*\*Status\*\*:\s*(\w+)', block)
         files = re.findall(r'-\s*(\S+:\d+(?:-\d+)?)', block)
-        entries.append({'ts': ts, 'agent': agent, 'tid': tid, 'status': status.group(1) if status else None, 'files': files})
+        evidence = re.search(r'^- evidence-sha256: ([a-f0-9]{64})$', block, re.M)
+        entries.append({'ts': ts, 'agent': agent, 'tid': tid, 'status': status.group(1) if status else None, 'files': files,
+                        'evidence': evidence.group(1) if evidence else None})
     return entries
 
 def parse_ref(ref):
@@ -48,7 +50,7 @@ def check_file(path):
 def check_stub(path, start, end):
     if not Path(path).exists(): return False, f"not-stub: FAIL - file not found"
     lines = Path(path).read_text().splitlines()
-    if start < 1 or end > len(lines): return False, f"not-stub: FAIL - lines out of range"
+    if start < 1 or end < start or end > len(lines): return False, f"not-stub: FAIL - lines out of range"
     code = '\n'.join(lines[start-1:end])
     for p in STUB_PATTERNS:
         if re.search(p, code, re.I|re.M): return False, f"not-stub: FAIL - stub pattern '{p}'"
@@ -59,31 +61,73 @@ def check_stub(path, start, end):
 def check_tests(test_file):
     if not Path(test_file).exists(): return False, f"tests: FAIL - {test_file} not found"
     ext = Path(test_file).suffix
-    cmd = ['python', '-m', 'pytest', test_file, '-v'] if ext == '.py' else ['npx', 'jest', test_file]
+    cmd = [sys.executable, '-m', 'pytest', test_file, '-v'] if ext == '.py' else ['npx', 'jest', test_file]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
         return r.returncode == 0, f"tests: {'PASS' if r.returncode == 0 else 'FAIL'}"
     except: return False, "tests: FAIL - runner error"
 
-def verify(tid):
-    tasks, log = parse_tasks(), parse_log()
-    if tid not in tasks: return False, [f"Task {tid} not found"]
-    t = tasks[tid]
-    results, passed = [], True
-    claims = [e for e in log if e['tid'] == tid and e['status'] == 'CLAIM']
-    refs = [f for c in claims for f in c['files']] if claims else ([t['file']] if t['file'] else [])
-    if not refs: return False, ["No claims found in AGENT_LOG.md"]
-    for ref in refs:
-        path, s, e = parse_ref(ref)
-        ok, msg = check_file(path); results.append(msg); passed &= ok
-        if s and e and t['verify'] in ['auto','tests','human']:
-            ok, msg = check_stub(path, s, e); results.append(msg); passed &= ok
-    if t['verify'] in ['tests','human'] and t.get('tests'):
-        ok, msg = check_tests(t['tests']); results.append(msg); passed &= ok
-    return passed, results
+def inputs(tid):
+    task = parse_tasks().get(tid)
+    if not task:
+        raise ValueError(f"Task {tid} not found")
+    history = [e for e in parse_log() if e['tid'] == tid]
+    attempts = [e for e in history if e['status'] in ('STARTED', 'CLAIM')]
+    refs = []
+    if attempts:
+        latest = attempts[-1]
+        if latest['status'] != 'CLAIM' or not latest['files']:
+            raise ValueError("Current attempt needs a CLAIM with file:line references")
+        refs.extend(latest['files'])
+    if task['file'] and task['file'] not in refs:
+        refs.append(task['file'])
+    if not refs:
+        raise ValueError("No claim or task file found")
+    return task, refs, history, len(attempts)
+
+
+def fingerprint(tid, task, refs, attempt):
+    # Marking a task complete and appending unrelated log entries are normal.
+    definition = {k: v for k, v in task.items() if k != 'status'}
+    paths = {parse_ref(ref)[0] for ref in refs}
+    if task['verify'] in ('tests', 'human') and task['tests']:
+        paths.add(task['tests'])
+    files = {path: hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in paths}
+    data = json.dumps([tid, definition, refs, attempt, files], sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def verify(tid, audit=False):
+    try:
+        task, refs, history, attempt = inputs(tid)
+        before = fingerprint(tid, task, refs, attempt)
+        if audit:
+            last = next((e for e in reversed(history) if e['status'] != 'COMPLETED'), None)
+            if (last and last['agent'] == 'verify.py' and last['status'] == 'VERIFIED'
+                    and last['evidence'] == before):
+                return True, ["Verification evidence is current"]
+            return False, [f"Missing or stale evidence. Run verify.py {tid} again."]
+
+        results, passed = [], True
+        for ref in refs:
+            path, start, end = parse_ref(ref)
+            ok, msg = check_file(path); results.append(msg); passed &= ok
+            if start is not None and task['verify'] in ('auto', 'tests', 'human'):
+                ok, msg = check_stub(path, start, end); results.append(msg); passed &= ok
+        if task['verify'] in ('tests', 'human') and task['tests']:
+            ok, msg = check_tests(task['tests']); results.append(msg); passed &= ok
+        if passed:
+            current, refs, _, attempt = inputs(tid)
+            if before != fingerprint(tid, current, refs, attempt):
+                return False, results + ["Inputs changed during verification. Retry."]
+            results.append(f"evidence-sha256: {before}")
+        return passed, results
+    except (OSError, ValueError) as error:
+        return False, [f"Cannot verify task {tid}: {error}"]
+
 
 def log_result(tid, passed, results):
-    ts = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     entry = f"\n---\n## {ts} | verify.py | Task {tid}\n\n**Status**: {'VERIFIED' if passed else 'FAILED'}\n"
     for r in results: entry += f"- {r}\n"
     with open("AGENT_LOG.md", "a") as f: f.write(entry)
@@ -91,7 +135,7 @@ def log_result(tid, passed, results):
 def main():
     p = argparse.ArgumentParser(description="Agent Checkpoint Verification")
     p.add_argument('task_id', nargs='?', help='Task ID (e.g., 1.1)')
-    p.add_argument('--all', action='store_true', help='Verify all in-progress')
+    p.add_argument('--all', action='store_true', help='Verify in-progress tasks and audit completed tasks')
     p.add_argument('--check', help='Quick check file:line')
     p.add_argument('--no-log', action='store_true')
     args = p.parse_args()
@@ -104,14 +148,16 @@ def main():
 
     if args.all:
         tasks = parse_tasks()
-        in_prog = [t for t,v in tasks.items() if v['status'] == '~']
-        if not in_prog: print("No in-progress tasks."); sys.exit(0)
+        selected = [tid for tid, t in tasks.items()
+                    if t['status'] == '~' or (t['status'] == 'x' and t['verify'] != 'none')]
+        if not selected: print("No tasks to verify or audit."); sys.exit(0)
         all_ok = True
-        for tid in in_prog:
-            ok, res = verify(tid)
+        for tid in selected:
+            audit = tasks[tid]['status'] == 'x'
+            ok, res = verify(tid, audit=audit)
             print(f"\n{'='*50}\nTask {tid}: {'PASS' if ok else 'FAIL'}\n{'='*50}")
             for r in res: print(f"  {r}")
-            if not args.no_log: log_result(tid, ok, res)
+            if not audit and not args.no_log: log_result(tid, ok, res)
             all_ok &= ok
         sys.exit(0 if all_ok else 1)
 
