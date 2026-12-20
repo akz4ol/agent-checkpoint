@@ -126,7 +126,7 @@ Catches common lie patterns:
 # Verify a specific task
 python verify.py 1.1
 
-# Verify all in-progress tasks
+# Verify in-progress tasks and audit completed tasks
 python verify.py --all
 
 # Quick check a file:line claim
@@ -135,6 +135,29 @@ python verify.py --check src/auth.ts:15-45
 # Verify without logging
 python verify.py 1.1 --no-log
 ```
+
+### Keeping verification current
+
+Each `CLAIM` replaces the previous one for that task. List **all** current
+`file:start-end` references together. After `STARTED`, submit a new claim
+before verifying. Without a start or claim, the CLI can still verify a
+file declared in `TASKS.md`. A claim never removes that declared target.
+
+A successful run records a SHA-256 fingerprint of the task definition,
+attempt, references, full referenced files and any configured test file
+used by the check. Marking the task `[x]` or logging `COMPLETED` preserves it.
+Run `python verify.py --all --no-log` in CI to detect stale evidence.
+For completed tasks this checks the log without rerunning tests or changing
+the task marker. Completed tasks with `verify: none` are exempt. A later failure, restart, replacement claim, missing file
+or changed input invalidates the result.
+
+**Upgrading:** Completed tasks with older log entries need one fresh
+`python verify.py <task-id>` run. Review the current claim first.
+A `--no-log` run cannot renew evidence.
+
+The check assumes a trusted, append-only log. It tracks declared inputs,
+including edits outside claimed line ranges. It does not track unrelated
+commits, transitive dependencies or changes to the test environment.
 
 ## Task Status Markers
 
