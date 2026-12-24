@@ -1,0 +1,13 @@
+from std.Bool use Bool, cond, false, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+-- Newest first. Each row says (decisive for this task, valid matching receipt).
+abbrev pub latest : List (Bool × Bool) → Bool
+latest [] = false
+latest (r ∷ rs) = cond r.0 r.1 (latest rs)
+
+abbrev pub audit : Bool → List (Bool × Bool) → Bool
+audit ready rows = ready && latest rows
+
+abbrev pub issue : Bool → Bool → Bool → Bool
+issue ready passed stable = ready && passed && stable

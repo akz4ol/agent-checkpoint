@@ -1,0 +1,27 @@
+#![targets("x86_64-linux")]
+
+#[total]
+pub fn latest(items: &[(bool, bool)]) -> bool
+    ensures { result ≡ specs.latest items.now }
+{
+    for &row in items {
+        if row.0 {
+            return row.1;
+        }
+    }
+    false
+}
+
+#[total]
+pub fn audit(ready: bool, items: &[(bool, bool)]) -> bool
+    ensures { result ≡ specs.audit ready items.now }
+{
+    ready && latest(items)
+}
+
+#[total]
+pub fn issue(ready: bool, passed: bool, stable: bool) -> bool
+    ensures { result ≡ specs.issue ready passed stable }
+{
+    ready && passed && stable
+}

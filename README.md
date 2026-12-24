@@ -226,6 +226,12 @@ Works with any agent that can read/edit markdown:
 - pytest (for Python test verification)
 - jest/node (for JS/TS test verification)
 
+## Verification evidence
+
+The [proof project](verification/README.md) explains when a task can reuse
+verification evidence. GitHub Actions checks the AnTT model against the Python
+regression tests and runs the Rattle compiler when the crate or its build changes.
+
 ## Contributing
 
 1. Fork the repo

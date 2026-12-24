@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget, ◌≡◌
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.checkpoint.crate.given use latest-given
+from Rattle.checkpoint.specs use latest as verdict
+
+abbrev pub latest {𝓁} : latest-given {𝓁, _}
+latest = record {
+  loop-row = λ now. verdict now.row-iterator ≡ verdict now.items.now;
+}

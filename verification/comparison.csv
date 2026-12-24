@@ -1,0 +1,32 @@
+test,invocation,model_input,observed_success
+test_all_files_in_current_claim_are_checked,1.1,check true false false true (claim ∷ []),false
+test_changed_task_invalidates,1.1,check true true true true ([]),true
+test_changed_task_invalidates,--all,inspect true true 1 (completed ∷ (verified 2) ∷ []),false
+test_changed_test_file_invalidates,mocked check,check true true true true ([]),true
+test_changed_test_file_invalidates,--all,inspect true true 1 ((verified 1) ∷ []),true
+test_changed_test_file_invalidates,--all,inspect true true 1 ((verified 2) ∷ []),false
+test_changes_during_verification_cannot_pass,mocked check,check true true true false ([]),false
+test_claim_cannot_replace_declared_target,1.1,check true true false true (claim ∷ []),false
+test_completed_audit_is_read_only_and_task_scoped,1.1,check true true true true ([]),true
+test_completed_audit_is_read_only_and_task_scoped,--all,inspect true true 1 (other ∷ completed ∷ (verified 1) ∷ []),true
+test_completed_task_without_log_fails,--all,inspect true true 1 ([]),false
+test_empty_claim_cannot_borrow_previous_files,1.1,check true true true true (empty ∷ claim ∷ []),false
+test_failure_invalidates_even_after_revert,1.1,check true true true true ([]),true
+test_failure_invalidates_even_after_revert,1.1,check true true false true (completed ∷ (verified 2) ∷ []),false
+test_failure_invalidates_even_after_revert,--all,inspect true true 1 (failed ∷ completed ∷ (verified 1) ∷ []),false
+test_legacy_pass_needs_fresh_verification,--all,inspect true true 1 (legacy ∷ []),false
+test_missing_source_invalidates,1.1,check true true true true ([]),true
+test_missing_source_invalidates,--all,inspect true false 1 (completed ∷ (verified 2) ∷ []),false
+test_new_claim_invalidates_even_with_same_refs,1.1,check true true true true (claim ∷ []),true
+test_new_claim_invalidates_even_with_same_refs,--all,inspect true true 1 (claim ∷ completed ∷ (verified 2) ∷ claim ∷ []),false
+test_new_claim_supersedes_deleted_file,1.1,check true true true true (claim ∷ claim ∷ []),true
+test_restart_requires_new_claim,1.1,check true true true true (claim ∷ []),true
+test_restart_requires_new_claim,1.1,check true true true true (started ∷ (verified 2) ∷ claim ∷ []),false
+test_restart_with_new_claim_can_pass,1.1,check true true true true (claim ∷ started ∷ claim ∷ []),true
+test_restart_with_new_claim_can_pass,--all,inspect true true 1 (completed ∷ (verified 1) ∷ claim ∷ started ∷ claim ∷ []),true
+test_same_size_edit_invalidates_until_reverified,1.1,check true true true true ([]),true
+test_same_size_edit_invalidates_until_reverified,--all,inspect true true 1 (completed ∷ (verified 2) ∷ []),false
+test_same_size_edit_invalidates_until_reverified,1.1 --no-log,check true true true true (completed ∷ (verified 2) ∷ []),true
+test_same_size_edit_invalidates_until_reverified,--all,inspect true true 1 (completed ∷ (verified 2) ∷ []),false
+test_same_size_edit_invalidates_until_reverified,1.1,check true true true true (completed ∷ (verified 2) ∷ []),true
+test_same_size_edit_invalidates_until_reverified,--all,inspect true true 1 ((verified 1) ∷ completed ∷ (verified 2) ∷ []),true
