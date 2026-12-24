@@ -18,3 +18,8 @@ Thumbs.db
 
 # Test outputs
 /tmp/
+
+# Local proof toolchain and Bazel outputs
+/rattle-src
+/verification/rattle/bazel-*
+/verification/rattle/MODULE.bazel.lock

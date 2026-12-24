@@ -1,0 +1,123 @@
+from checkpoint.Kernel use audit, issue, latest
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, eqb-eq-true_iff
+from std.Bool use and-eq-true_iff, Bool, true, false, ◌&&◌
+from std.Path use ◌≡◌, refl
+from std.Logic use ◌↔◌
+from std.List use List, [], ◌∷◌
+
+-- Log order is newest first. Keys stand for the entire evidence fingerprint.
+pub data Event : Type 0 where
+  other completed started empty claim failed legacy foreign unknown : Event
+  verified : ℕ → Event
+
+-- Without attempts a task reference suffices. Otherwise only the latest
+-- attempt may supply a claim. No earlier reference can repair an empty claim.
+abbrev pub eligible : Bool → List Event → Bool
+eligible target [] = target
+eligible target (started ∷ es) = false
+eligible target (empty ∷ es) = false
+eligible target (claim ∷ es) = true
+eligible target (_ ∷ es) = eligible target es
+
+abbrev pub row : ℕ → Event → Bool × Bool
+row k other = (false, false)
+row k completed = (false, false)
+row k (verified j) = (true, eqb j k)
+row k _ = (true, false)
+
+abbrev pub rows : ℕ → List Event → List (Bool × Bool)
+rows k [] = []
+rows k (e ∷ es) = row k e ∷ rows k es
+
+-- Independent proposition describing the first relevant entry.
+abbrev pub Current : ℕ → List Event → Type 0
+Current k [] = false ≡ true
+Current k (other ∷ es) = Current k es
+Current k (completed ∷ es) = Current k es
+Current k (verified j ∷ es) = j ≡ k
+Current k (_ ∷ es) = false ≡ true
+
+pub exact : (k : ℕ) (es : List Event) →
+  latest (rows k es) ≡ true ↔ Current k es
+exact k [] = (λ p. p, λ p. p)
+exact k (other ∷ es) = exact k es
+exact k (completed ∷ es) = exact k es
+exact k (verified j ∷ es) = eqb-eq-true_iff j k
+exact k (_ ∷ es) = (λ p. p, λ p. p)
+
+abbrev pub inspect : Bool → Bool → ℕ → List Event → Bool
+inspect target readable k es = audit (eligible target es && readable) (rows k es)
+
+abbrev pub check : Bool → Bool → Bool → Bool → List Event → Bool
+check target readable passed stable es = issue (eligible target es && readable) passed stable
+
+pub restart : (t r p s : Bool) (es : List Event) →
+  check t r p s (started ∷ es) ≡ false
+restart t r p s es = refl
+
+pub no-borrow : (t r p s : Bool) (es : List Event) →
+  check t r p s (empty ∷ es) ≡ false
+no-borrow t r p s es = refl
+
+pub replacement : (t : Bool) (es : List Event) →
+  check t true true true (claim ∷ es) ≡ true
+replacement t es = refl
+
+pub unstable : (ready passed : Bool) → issue ready passed false ≡ false
+unstable false p = refl
+unstable true false = refl
+unstable true true = refl
+
+pub no-fallback : (ready : Bool) (xs : List (Bool × Bool)) →
+  audit ready ((true, false) ∷ xs) ≡ false
+no-fallback false xs = refl
+no-fallback true xs = refl
+
+pub no-input : (xs : List (Bool × Bool)) → audit false xs ≡ false
+no-input xs = refl
+
+pub audit-exact : (t r : Bool) (k : ℕ) (es : List Event) →
+  inspect t r k es ≡ true ↔ ((eligible t es ≡ true) × (r ≡ true) × Current k es)
+audit-exact t r k es =
+  let a = and-eq-true_iff (eligible t es && r) (latest (rows k es)) in
+  let b = and-eq-true_iff (eligible t es) r in
+  let c = exact k es in
+  (λ h. ((b.0 (a.0 h).0).0, (b.0 (a.0 h).0).1, c.0 (a.0 h).1),
+   λ h. a.1 (b.1 (h.0, h.1), c.1 h.2))
+
+pub issue-exact : (r p s : Bool) →
+  issue r p s ≡ true ↔ ((r ≡ true) × (p ≡ true) × (s ≡ true))
+issue-exact r p s =
+  let a = and-eq-true_iff (r && p) s in
+  let b = and-eq-true_iff r p in
+  (λ h. ((b.0 (a.0 h).0).0, (b.0 (a.0 h).0).1, (a.0 h).1),
+   λ h. a.1 (b.1 (h.0, h.1), h.2))
+
+pub task-scope : (t r : Bool) (k : ℕ) (es : List Event) →
+  inspect t r k (other ∷ es) ≡ inspect t r k es
+task-scope t r k es = refl
+
+pub completion-transparent : (t r : Bool) (k : ℕ) (es : List Event) →
+  inspect t r k (completed ∷ es) ≡ inspect t r k es
+completion-transparent t r k es = refl
+
+pub failure-after-revert : (t r : Bool) (k : ℕ) (es : List Event) →
+  inspect t r k (failed ∷ verified k ∷ es) ≡ false
+failure-after-revert t r k es = no-fallback (eligible t es && r) (rows k (verified k ∷ es))
+
+pub changed-input : (t r : Bool) (k j : ℕ) (es : List Event) →
+  eqb j k ≡ false → inspect t r k (verified j ∷ es) ≡ false
+changed-input t r k j es diff = step (eligible t es && r)
+  where
+    step : (b : Bool) → audit b (rows k (verified j ∷ es)) ≡ false
+    step false = refl
+    step true = diff
+
+pub fresh-claim : (t r : Bool) (k : ℕ) (es : List Event) →
+  inspect t r k (claim ∷ es) ≡ false
+fresh-claim t r k es = no-fallback (true && r) (rows k es)
+
+pub recovery : (t : Bool) (k : ℕ) (es : List Event) →
+  inspect t true k (verified k ∷ claim ∷ es) ≡ true
+recovery t k es = (eqb-eq-true_iff k k).1 refl
